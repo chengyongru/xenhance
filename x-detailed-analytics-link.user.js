@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.1.1
+// @version      3.2.0
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -17,6 +17,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
 // @run-at       document-start
 // ==/UserScript==
 
@@ -204,6 +205,7 @@
   const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me)$/i;
   const AD_LABEL = /^(?:(?:来自|來自)\s*[^\s/]+\.[^\s/]+\s*的\s*[广廣]告|(?:ad|advertisement)\s+(?:from|by)\s+[^\s/]+\.[^\s/]+)$/i;
   const hideCards = GM_getValue('mode', 'play') === 'hide';
+  let showRedirectNotice = GM_getValue('showRedirectNotice', true);
   function registerMenu() {
     const zh = document.documentElement.lang.toLowerCase().startsWith('zh');
     GM_registerMenuCommand(hideCards
@@ -212,17 +214,35 @@
       GM_setValue('mode', hideCards ? 'play' : 'hide');
       location.reload();
     });
+    function noticeMenu() {
+      const label = showRedirectNotice
+        ? (zh ? '关闭视频拦截提示' : 'Hide video redirect notices')
+        : (zh ? '开启视频拦截提示' : 'Show video redirect notices');
+      const id = GM_registerMenuCommand(label, () => {
+        showRedirectNotice = !showRedirectNotice;
+        GM_setValue('showRedirectNotice', showRedirectNotice);
+        scanPosts();
+        GM_unregisterMenuCommand(id);
+        noticeMenu();
+      });
+    }
+    noticeMenu();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', registerMenu, {once: true});
   else registerMenu();
 
   const style = document.createElement('style');
-  style.textContent = '[data-xe-hidden]{display:none!important}[data-xe-muted]{visibility:hidden!important;pointer-events:none!important}';
+  style.textContent = `[data-xe-hidden]{display:none!important}[data-xe-muted]{visibility:hidden!important;pointer-events:none!important}
+    [data-xe-note-anchor]:has(> [data-xe-note]){position:relative}
+    span[data-xe-note]{position:absolute;inset:auto;inset-block-start:6px;inset-inline-start:6px;
+      width:max-content;height:auto;z-index:2147483647;pointer-events:none;user-select:none;
+      padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.75);color:white;font:500 11px/1.4 system-ui,sans-serif}`;
   function mountStyle() {
     if (!style.isConnected && document.documentElement) (document.head || document.documentElement).append(style);
   }
   const cached = new WeakMap();
   const players = new WeakSet();
+  const notices = new WeakMap();
   const pending = new Set();
   let scheduled = false;
 
@@ -242,6 +262,22 @@
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup']) {
       video.addEventListener(type, event => event.stopPropagation(), true);
     }
+  }
+
+  function noticeFor(video) {
+    let note = notices.get(video);
+    if (!note) {
+      note = document.createElement('span');
+      note.setAttribute('data-xe-note', '');
+      note.textContent = document.documentElement.lang.toLowerCase().startsWith('zh') ? '已拦截广告跳转' : 'Ad redirect blocked';
+      notices.set(video, note);
+    }
+    const parent = video.parentElement;
+    if (note.parentElement !== parent) {
+      if (getComputedStyle(parent).position === 'static') parent.setAttribute('data-xe-note-anchor', '');
+      parent.append(note);
+    }
+    return note;
   }
 
   function covers(media, link) {
@@ -279,6 +315,7 @@
     cached.delete(post);
     post.removeAttribute('data-xe-hidden');
     const muted = new Set();
+    const keepNotes = new Set();
     if (links.length) for (const media of post.querySelectorAll('video,img')) {
       if (media.closest(POST) !== post) continue;
       const r = media.getBoundingClientRect();
@@ -294,6 +331,7 @@
         if (media.tagName !== 'VIDEO' || a.contains(media)) continue;
         useNativePlayer(media);
         muted.add(a);
+        if (showRedirectNotice) keepNotes.add(noticeFor(media));
         for (const label of links) {
           if (!label.contains(media) && label.hostname === a.hostname
             && label.textContent.trim().toLowerCase().replace(/^www\./, '') === a.hostname.replace(/^www\./, '')) muted.add(label);
@@ -302,6 +340,9 @@
     }
     for (const a of post.querySelectorAll('[data-xe-muted]')) if (!muted.has(a)) a.removeAttribute('data-xe-muted');
     for (const a of muted) a.setAttribute('data-xe-muted', '');
+    for (const note of post.querySelectorAll('[data-xe-note]')) {
+      if (note.closest(POST) === post && !keepNotes.has(note)) note.remove();
+    }
   }
 
   function queuePost(post) {
