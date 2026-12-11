@@ -11,7 +11,7 @@ const fixture = `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
 <article id="ad"><a href="https://example.org">来自 example.org 的广告</a></article>
 <article id="card"><div class="media"><video></video><a href="https://example.org/ad"></a></div></article>
 <article id="promoted"><div><a id="post42-promoted" href="/brand">广告</a><button aria-haspopup="menu">更多</button></div><video></video></article>
-<article id="normal"><div data-testid="tweetText"><a href="https://example.org">来自 example.org 的广告</a><a href="/brand">广告</a></div><video></video></article>`;
+<article id="normal"><div data-testid="tweetText"><a href="https://example.org">来自 example.org 的广告</a><a href="/brand">广告</a></div><div class="media"><video></video><a href="/brand/status/456/video/1"></a></div></article>`;
 
 test('merged userscript on an X-shaped page', async t => {
   const browser = await chromium.launch();
@@ -36,7 +36,7 @@ test('merged userscript on an X-shaped page', async t => {
       await page.addScriptTag({path: path.join(__dirname, '../x-detailed-analytics-link.user.js')});
       assert.deepEqual(errors, []);
       await page.locator('#ad').waitFor({state: 'hidden'});
-      assert.equal(await page.locator('#normal').isVisible(), true);
+      assert.equal(await page.locator('#normal .media a').isVisible(), true);
       assert.equal(await page.getByText('查看详细分析').getAttribute('href'), 'https://x.com/i/account_analytics/content/123');
       assert.equal(await page.locator('#card').isVisible(), keepVideo);
       assert.equal(await page.locator('#promoted').isVisible(), false);
@@ -92,11 +92,13 @@ test('ads are hidden at first paint and when inserted during a frame', async t =
   const first = await page.evaluate(() => window.first);
   const dynamic = await page.evaluate(ad => new Promise(resolve => {
     requestAnimationFrame(() => document.body.insertAdjacentHTML('beforeend', ad.replace('id="sumus"', 'id="inserted"')
-      + '<article id="badge"><a id="post1-promoted" href="/brand">广告</a></article>'));
-    requestAnimationFrame(() => resolve(['inserted', 'badge'].map(id => document.getElementById(id).offsetHeight)));
+      + '<article id="badge"><a id="post1-promoted" href="/brand">广告</a></article>'
+      + '<article id="business"><a href="/XBusiness">Business</a><a href="https://x.com/i/ads"><span>Learn More</span><span>来自 x.com 的广告</span></a></article>'
+      + '<article id="organic"><a href="/XBusiness">Business</a><div data-testid="tweetText"><a href="https://x.com/i/ads">来自 x.com 的广告</a></div></article>'));
+    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic'].map(id => document.getElementById(id).offsetHeight > 0)));
   }), ad);
   assert.deepEqual(errors, []);
   assert.deepEqual(first, [0, true]);
-  assert.deepEqual(dynamic, [0, 0]);
+  assert.deepEqual(dynamic, [false, false, false, true]);
   assert.match(script, /@run-at\s+document-start/);
 });
