@@ -1,13 +1,22 @@
 // ==UserScript==
-// @name         X: View detailed post analytics
+// @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      1.1.0
-// @description  Adds a manual link from X's post analytics dialog to the detailed analytics page.
-// @homepageURL  https://github.com/chengyongru/xja
-// @supportURL   https://github.com/chengyongru/xja/issues
+// @version      3.0.0
+// @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
+// @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
+// @homepageURL  https://github.com/chengyongru/xenhance
+// @supportURL   https://github.com/chengyongru/xenhance/issues
+// @updateURL    https://raw.githubusercontent.com/chengyongru/xenhance/main/x-detailed-analytics-link.user.js
+// @downloadURL  https://raw.githubusercontent.com/chengyongru/xenhance/main/x-detailed-analytics-link.user.js
 // @license      MIT
 // @match        https://x.com/*
-// @grant        none
+// @match        https://www.x.com/*
+// @match        https://twitter.com/*
+// @match        https://www.twitter.com/*
+// @noframes
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -190,7 +199,109 @@
     return boostLink ? injectForBoostLink(boostLink, postId) : false;
   }
 
+  const POST = 'article, [data-testid="tweet"]';
+  const INTERNAL = /(^|\.)(x\.com|twitter\.com)$/i;
+  const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me)$/i;
+  const AD_LABEL = /^(?:(?:来自|來自)\s*[^\s/]+\.[^\s/]+\s*的\s*[广廣]告|(?:ad|advertisement)\s+(?:from|by)\s+[^\s/]+\.[^\s/]+)$/i;
+  const hideCards = GM_getValue('mode', 'hide') !== 'play';
+  const zh = document.documentElement.lang.toLowerCase().startsWith('zh');
+  GM_registerMenuCommand(hideCards
+    ? (zh ? '改为保留视频，只去广告链接' : 'Play linked videos inline instead')
+    : (zh ? '改为隐藏整条广告帖' : 'Hide linked-video posts instead'), () => {
+    GM_setValue('mode', hideCards ? 'play' : 'hide');
+    location.reload();
+  });
+
+  const style = document.createElement('style');
+  style.textContent = '[data-xe-hidden]{display:none!important}[data-xe-muted]{visibility:hidden!important;pointer-events:none!important}';
+  document.head.append(style);
+  const cached = new WeakMap();
+  const players = new WeakSet();
+  const pending = new Set();
+  let frame = 0;
+
+  function hidePost(post) {
+    if (post.hasAttribute('data-xe-hidden')) return;
+    for (const video of post.querySelectorAll('video')) if (!video.paused) video.pause();
+    post.setAttribute('data-xe-hidden', '');
+  }
+
+  function useNativePlayer(video) {
+    video.controls = true;
+    if (players.has(video)) return;
+    players.add(video);
+    if (getComputedStyle(video).position === 'static') video.style.setProperty('position', 'relative', 'important');
+    video.style.setProperty('z-index', '2147483647', 'important');
+    video.style.setProperty('pointer-events', 'auto', 'important');
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup']) {
+      video.addEventListener(type, event => event.stopPropagation(), true);
+    }
+  }
+
+  function covers(media, link) {
+    const width = Math.min(media.right, link.right) - Math.max(media.left, link.left);
+    const height = Math.min(media.bottom, link.bottom) - Math.max(media.top, link.top);
+    return width >= media.width * 0.7 && height >= media.height * 0.7;
+  }
+
+  function filterPost(post) {
+    if (!post.isConnected) return;
+    const links = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post
+      && /^https?:$/.test(a.protocol) && !INTERNAL.test(a.hostname));
+    if (links.some(a => !a.closest('[data-testid="tweetText"]')
+      && AD_LABEL.test(a.textContent.replace(/[\u200b-\u200f\u2066-\u2069]/g, '').trim()))) {
+      hidePost(post);
+      return;
+    }
+    // A hidden post has no geometry; keep its match until X recycles the link or media.
+    const old = cached.get(post);
+    if (old && old.a.closest(POST) === post && old.media.closest(POST) === post && old.a.href === old.href) return;
+    cached.delete(post);
+    post.removeAttribute('data-xe-hidden');
+    const muted = new Set();
+    if (links.length) for (const media of post.querySelectorAll('video,img')) {
+      if (media.closest(POST) !== post) continue;
+      const r = media.getBoundingClientRect();
+      if (r.width < 100 || r.height < 60) continue;
+      for (const a of links) {
+        if (media.tagName !== 'VIDEO' && !POSTER_AD_HOST.test(a.hostname)) continue;
+        if (!covers(r, a.getBoundingClientRect())) continue;
+        if (hideCards) {
+          cached.set(post, {a, media, href: a.href});
+          hidePost(post);
+          return;
+        }
+        if (media.tagName !== 'VIDEO' || a.contains(media)) continue;
+        useNativePlayer(media);
+        muted.add(a);
+        for (const label of links) {
+          if (!label.contains(media) && label.hostname === a.hostname
+            && label.textContent.trim().toLowerCase().replace(/^www\./, '') === a.hostname.replace(/^www\./, '')) muted.add(label);
+        }
+      }
+    }
+    for (const a of post.querySelectorAll('[data-xe-muted]')) if (!muted.has(a)) a.removeAttribute('data-xe-muted');
+    for (const a of muted) a.setAttribute('data-xe-muted', '');
+  }
+
+  function queuePost(post) {
+    if (!post) return;
+    pending.add(post);
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      for (const item of pending) filterPost(item);
+      pending.clear();
+    });
+  }
+
   const observer = new MutationObserver((records) => {
+    for (const r of records) {
+      queuePost((r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest(POST));
+      for (const n of r.addedNodes) if (n instanceof Element) {
+        if (n.matches(POST)) queuePost(n);
+        n.querySelectorAll(POST).forEach(queuePost);
+      }
+    }
     const postId = getPostId();
 
     if (!postId) {
@@ -218,7 +329,14 @@
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['href', 'src'],
   });
+  const scanPosts = () => document.querySelectorAll(POST).forEach(queuePost);
+  for (const event of ['load', 'loadedmetadata']) document.addEventListener(event, e => queuePost(e.target.closest?.(POST)), true);
+  window.addEventListener('resize', scanPosts, {passive: true});
+  scanPosts();
 
   window.addEventListener('pageshow', syncFromDocument);
   window.addEventListener('popstate', syncFromDocument);
