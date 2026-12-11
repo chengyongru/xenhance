@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.0.0
+// @version      3.1.0
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -203,7 +203,7 @@
   const INTERNAL = /(^|\.)(x\.com|twitter\.com)$/i;
   const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me)$/i;
   const AD_LABEL = /^(?:(?:来自|來自)\s*[^\s/]+\.[^\s/]+\s*的\s*[广廣]告|(?:ad|advertisement)\s+(?:from|by)\s+[^\s/]+\.[^\s/]+)$/i;
-  const hideCards = GM_getValue('mode', 'hide') !== 'play';
+  const hideCards = GM_getValue('mode', 'play') === 'hide';
   const zh = document.documentElement.lang.toLowerCase().startsWith('zh');
   GM_registerMenuCommand(hideCards
     ? (zh ? '改为保留视频，只去广告链接' : 'Play linked videos inline instead')
@@ -246,6 +246,11 @@
 
   function filterPost(post) {
     if (!post.isConnected) return;
+    // X marks the header disclosure link independently of its localized “Ad” text.
+    if ([...post.querySelectorAll('a[id$="-promoted"]')].some(a => a.closest(POST) === post)) {
+      hidePost(post);
+      return;
+    }
     const links = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post
       && /^https?:$/.test(a.protocol) && !INTERNAL.test(a.hostname));
     if (links.some(a => !a.closest('[data-testid="tweetText"]')
@@ -331,7 +336,7 @@
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['href', 'src'],
+    attributeFilter: ['href', 'src', 'id'],
   });
   const scanPosts = () => document.querySelectorAll(POST).forEach(queuePost);
   for (const event of ['load', 'loadedmetadata']) document.addEventListener(event, e => queuePost(e.target.closest?.(POST)), true);
