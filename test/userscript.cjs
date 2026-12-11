@@ -53,3 +53,27 @@ test('merged userscript on an X-shaped page', async t => {
     } finally { await page.close(); }
   });
 });
+
+// Inspect the paint opportunity that *inserts* the card, not the next frame.
+test('ads are hidden at first paint and when inserted during a frame', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const script = require('node:fs').readFileSync(path.join(__dirname, '../x-detailed-analytics-link.user.js'), 'utf8');
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  const ad = '<article id="sumus"><div>Sumus</div><a href="https://sumus.im/"><div>Headline</div><div>来自 <span>sumus.ai</span> 的广告</div><span>了解更多</span></a></article>';
+  await page.addInitScript({content: `window.GM_getValue = (_, d) => d; window.GM_registerMenuCommand = () => {};\n${script}`});
+  await page.route('https://x.com/**', r => r.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><html lang="zh"><body>' + ad + '<article id="normal">正文提到来自 sumus.ai 的广告</article><script>window.first = new Promise(resolve => requestAnimationFrame(() => resolve([sumus.offsetHeight, normal.offsetHeight > 0])));</script>'}));
+  await page.goto('https://x.com/home');
+  const first = await page.evaluate(() => window.first);
+  const dynamic = await page.evaluate(ad => new Promise(resolve => {
+    requestAnimationFrame(() => document.body.insertAdjacentHTML('beforeend', ad.replace('id="sumus"', 'id="inserted"')
+      + '<article id="badge"><a id="post1-promoted" href="/brand">广告</a></article>'));
+    requestAnimationFrame(() => resolve(['inserted', 'badge'].map(id => document.getElementById(id).offsetHeight)));
+  }), ad);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(first, [0, true]);
+  assert.deepEqual(dynamic, [0, 0]);
+  assert.match(script, /@run-at\s+document-start/);
+});

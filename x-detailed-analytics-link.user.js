@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.1.0
+// @version      3.1.1
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -17,7 +17,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
-// @run-at       document-idle
+// @run-at       document-start
 // ==/UserScript==
 
 (() => {
@@ -204,21 +204,27 @@
   const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me)$/i;
   const AD_LABEL = /^(?:(?:来自|來自)\s*[^\s/]+\.[^\s/]+\s*的\s*[广廣]告|(?:ad|advertisement)\s+(?:from|by)\s+[^\s/]+\.[^\s/]+)$/i;
   const hideCards = GM_getValue('mode', 'play') === 'hide';
-  const zh = document.documentElement.lang.toLowerCase().startsWith('zh');
-  GM_registerMenuCommand(hideCards
-    ? (zh ? '改为保留视频，只去广告链接' : 'Play linked videos inline instead')
-    : (zh ? '改为隐藏整条广告帖' : 'Hide linked-video posts instead'), () => {
-    GM_setValue('mode', hideCards ? 'play' : 'hide');
-    location.reload();
-  });
+  function registerMenu() {
+    const zh = document.documentElement.lang.toLowerCase().startsWith('zh');
+    GM_registerMenuCommand(hideCards
+      ? (zh ? '改为保留视频，只去广告链接' : 'Play linked videos inline instead')
+      : (zh ? '改为隐藏整条广告帖' : 'Hide linked-video posts instead'), () => {
+      GM_setValue('mode', hideCards ? 'play' : 'hide');
+      location.reload();
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', registerMenu, {once: true});
+  else registerMenu();
 
   const style = document.createElement('style');
   style.textContent = '[data-xe-hidden]{display:none!important}[data-xe-muted]{visibility:hidden!important;pointer-events:none!important}';
-  document.head.append(style);
+  function mountStyle() {
+    if (!style.isConnected && document.documentElement) (document.head || document.documentElement).append(style);
+  }
   const cached = new WeakMap();
   const players = new WeakSet();
   const pending = new Set();
-  let frame = 0;
+  let scheduled = false;
 
   function hidePost(post) {
     if (post.hasAttribute('data-xe-hidden')) return;
@@ -244,6 +250,16 @@
     return width >= media.width * 0.7 && height >= media.height * 0.7;
   }
 
+  function hasAdCaption(link) {
+    if (link.closest('[data-testid="tweetText"]')) return false;
+    const text = el => el.textContent.replace(/[\u200b-\u200f\u2066-\u2069]/g, '').trim();
+    const full = text(link);
+    if (AD_LABEL.test(full)) return true;
+    // Some cards put the headline, disclosure and CTA in the same link.
+    return /[广廣]告|ad(?:vertisement)?\s+(?:from|by)\s/i.test(full)
+      && [...link.querySelectorAll('div, span')].some(el => AD_LABEL.test(text(el)));
+  }
+
   function filterPost(post) {
     if (!post.isConnected) return;
     // X marks the header disclosure link independently of its localized “Ad” text.
@@ -253,8 +269,7 @@
     }
     const links = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post
       && /^https?:$/.test(a.protocol) && !INTERNAL.test(a.hostname));
-    if (links.some(a => !a.closest('[data-testid="tweetText"]')
-      && AD_LABEL.test(a.textContent.replace(/[\u200b-\u200f\u2066-\u2069]/g, '').trim()))) {
+    if (links.some(hasAdCaption)) {
       hidePost(post);
       return;
     }
@@ -292,14 +307,18 @@
   function queuePost(post) {
     if (!post) return;
     pending.add(post);
-    if (!frame) frame = requestAnimationFrame(() => {
-      frame = 0;
+    if (scheduled) return;
+    scheduled = true;
+    // A card can be mounted inside an animation frame. Waiting for another frame would flash it.
+    queueMicrotask(() => {
+      scheduled = false;
       for (const item of pending) filterPost(item);
       pending.clear();
     });
   }
 
   const observer = new MutationObserver((records) => {
+    mountStyle();
     for (const r of records) {
       queuePost((r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest(POST));
       for (const n of r.addedNodes) if (n instanceof Element) {
@@ -331,13 +350,14 @@
     }
   });
 
-  observer.observe(document.documentElement, {
+  observer.observe(document, {
     childList: true,
     subtree: true,
     characterData: true,
     attributes: true,
     attributeFilter: ['href', 'src', 'id'],
   });
+  mountStyle();
   const scanPosts = () => document.querySelectorAll(POST).forEach(queuePost);
   for (const event of ['load', 'loadedmetadata']) document.addEventListener(event, e => queuePost(e.target.closest?.(POST)), true);
   window.addEventListener('resize', scanPosts, {passive: true});
