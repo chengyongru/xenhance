@@ -94,12 +94,14 @@ test('ads are hidden at first paint and when inserted during a frame', async t =
     requestAnimationFrame(() => document.body.insertAdjacentHTML('beforeend', ad.replace('id="sumus"', 'id="inserted"')
       + '<article id="badge"><a id="post1-promoted" href="/brand">广告</a></article>'
       + '<article id="business"><a href="/XBusiness">Business</a><a href="https://x.com/i/ads"><span>Learn More</span><span>来自 x.com 的广告</span></a></article>'
-      + '<article id="organic"><a href="/XBusiness">Business</a><div data-testid="tweetText"><a href="https://x.com/i/ads">来自 x.com 的广告</a></div></article>'));
-    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic'].map(id => document.getElementById(id).offsetHeight > 0)));
+      + '<article id="organic"><a href="/XBusiness">Business</a><div data-testid="tweetText"><a href="https://x.com/i/ads">来自 x.com 的广告</a></div></article>'
+      + ['hotvideo.online', 'twixa.ink', 'ordinary.example'].map((host, i) => `<article id="poster${i}"><div><a href="https://t.co/card"><img alt="Preview"></a><a href="https://t.co/card">自 ${host}</a></div></article>`).join('')
+      + '<article id="native"><div><video controls></video><a href="https://t.co/card">自 hotvideo.online</a></div></article>'));
+    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic', 'poster0', 'poster1', 'poster2', 'native'].map(id => document.getElementById(id).offsetHeight > 0)));
   }), ad);
   assert.deepEqual(errors, []);
   assert.deepEqual(first, [0, true]);
-  assert.deepEqual(dynamic, [false, false, false, true]);
+  assert.deepEqual(dynamic, [false, false, false, true, false, false, true, true]);
   assert.match(script, /@run-at\s+document-start/);
 });
 
