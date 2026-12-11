@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.0
+// @version      3.2.1
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -303,9 +303,8 @@
       hidePost(post);
       return;
     }
-    const links = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post
-      && /^https?:$/.test(a.protocol) && !INTERNAL.test(a.hostname));
-    if (links.some(hasAdCaption)) {
+    const postLinks = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post && /^https?:$/.test(a.protocol));
+    if (postLinks.some(hasAdCaption)) {
       hidePost(post);
       return;
     }
@@ -316,6 +315,7 @@
     post.removeAttribute('data-xe-hidden');
     const muted = new Set();
     const keepNotes = new Set();
+    const links = postLinks.filter(a => !INTERNAL.test(a.hostname));
     if (links.length) for (const media of post.querySelectorAll('video,img')) {
       if (media.closest(POST) !== post) continue;
       const r = media.getBoundingClientRect();
