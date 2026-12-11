@@ -102,3 +102,30 @@ test('ads are hidden at first paint and when inserted during a frame', async t =
   assert.deepEqual(dynamic, [false, false, false, true]);
   assert.match(script, /@run-at\s+document-start/);
 });
+
+test('only one detailed analytics control survives duplicate scripts and dialog updates', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('https://x.com/**', r => r.fulfill({contentType: 'text/html', body: fixture.split('<article')[0]}));
+  await page.goto('https://x.com/test/status/123/analytics');
+  await page.evaluate(() => { window.GM_getValue = (_, d) => d; window.GM_registerMenuCommand = () => {}; });
+  const install = () => page.addScriptTag({path: path.join(__dirname, '../x-detailed-analytics-link.user.js')});
+  await install();
+  await install();
+  const dest = '/i/account_analytics/content/123';
+  const links = page.locator(`[role=dialog] a[href$="${dest}"]`);
+  assert.equal(await links.count(), 1);
+  // Older scripts can mount after this one, and X may later supply its own link.
+  await links.evaluate(a => a.after(a.cloneNode(true)));
+  assert.equal(await links.count(), 1);
+  await page.locator('.row').evaluate((row, href) => row.insertAdjacentHTML('beforeend', `<a id="native" href="${href}">Analytics</a>`), dest);
+  assert.equal(await links.count(), 1);
+  assert.equal(await links.getAttribute('id'), 'native');
+  assert.equal(await page.getByText('Boost post').count(), 1);
+  await page.evaluate(() => {
+    history.pushState(null, '', '/test/status/456/analytics');
+    document.querySelector('#native').remove();
+  });
+  assert.equal(await page.locator('[role=dialog] a[href$="/content/456"]').count(), 1);
+});

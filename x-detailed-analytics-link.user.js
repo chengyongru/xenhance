@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.1
+// @version      3.2.2
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -27,8 +27,8 @@
   const BOOST_LINK_SELECTOR = 'a[href*="/quick_promote_web"]';
   const ANALYTICS_PATH = /^\/[A-Za-z0-9_]+\/status\/(\d+)\/analytics\/?$/;
 
-  let activePostId = null;
-  let injectedControl = null;
+  const SHORTCUT = '[data-xja-detailed-analytics="true"]';
+  let wasOnAnalytics = false;
 
   function getPostId(pathname = window.location.pathname) {
     return ANALYTICS_PATH.exec(pathname)?.[1] ?? null;
@@ -52,16 +52,8 @@
       && rect.height > 0;
   }
 
-  function isBoostLink(element) {
-    return element.matches(BOOST_LINK_SELECTOR)
-      && element.closest('[role="dialog"]')
-      && isVisible(element);
-  }
-
-  function findBoostLink(root = document) {
-    if (root instanceof Element && isBoostLink(root)) return root;
-
-    return [...root.querySelectorAll(BOOST_LINK_SELECTOR)].find(isBoostLink) ?? null;
+  function findBoostLink() {
+    return [...document.querySelectorAll(`[role="dialog"] ${BOOST_LINK_SELECTOR}`)].find(isVisible) ?? null;
   }
 
   function findActionRow(boostLink) {
@@ -151,53 +143,32 @@
     return control;
   }
 
-  function removeInjectedControl() {
-    injectedControl?.remove();
-    injectedControl = null;
-  }
-
-  function injectForBoostLink(boostLink, postId) {
-    if (injectedControl?.isConnected && activePostId === postId) return true;
-
-    const actionRow = findActionRow(boostLink);
-    if (!actionRow) return false;
-
-    const control = createAnalyticsControl(actionRow.branch, postId);
-    if (!control) return false;
-
-    removeInjectedControl();
-    actionRow.container.insertBefore(control, actionRow.branch);
-    injectedControl = control;
-    activePostId = postId;
-
-    return true;
-  }
-
   function syncFromDocument() {
     const postId = getPostId();
-
     if (!postId) {
-      removeInjectedControl();
-      activePostId = null;
+      if (wasOnAnalytics) document.querySelectorAll(`[role="dialog"] ${SHORTCUT}`).forEach(el => el.remove());
+      wasOnAnalytics = false;
       return;
     }
-
-    if (activePostId !== postId) {
-      removeInjectedControl();
-      activePostId = postId;
-    } else if (injectedControl?.isConnected) {
-      return;
-    }
-
+    wasOnAnalytics = true;
     const boostLink = findBoostLink();
-    if (boostLink) injectForBoostLink(boostLink, postId);
-  }
-
-  function inspectAddedNode(node, postId) {
-    if (!(node instanceof Element)) return false;
-
-    const boostLink = findBoostLink(node);
-    return boostLink ? injectForBoostLink(boostLink, postId) : false;
+    if (!boostLink) return;
+    const dialog = boostLink.closest('[role="dialog"]');
+    const path = `/i/account_analytics/content/${postId}`;
+    const isTarget = a => a && a.origin === 'https://x.com' && a.pathname.replace(/\/$/, '') === path;
+    // The dialog is shared by all script instances; their JavaScript variables aren't.
+    let hasShortcut = [...dialog.querySelectorAll('a[href*="/i/account_analytics/content/"]')]
+      .some(a => !a.closest(SHORTCUT) && isTarget(a) && isVisible(a));
+    for (const control of dialog.querySelectorAll(SHORTCUT)) {
+      const link = control.matches('a') ? control : control.querySelector('a[href]');
+      if (!hasShortcut && isTarget(link) && isVisible(link)) hasShortcut = true;
+      else control.remove();
+    }
+    if (hasShortcut) return;
+    const row = findActionRow(boostLink);
+    if (!row) return;
+    const control = createAnalyticsControl(row.branch, postId);
+    if (control) row.container.insertBefore(control, row.branch);
   }
 
   const POST = 'article, [data-testid="tweet"]';
@@ -367,28 +338,7 @@
         n.querySelectorAll(POST).forEach(queuePost);
       }
     }
-    const postId = getPostId();
-
-    if (!postId) {
-      if (injectedControl || activePostId) {
-        removeInjectedControl();
-        activePostId = null;
-      }
-      return;
-    }
-
-    if (activePostId !== postId) {
-      removeInjectedControl();
-      activePostId = postId;
-    } else if (injectedControl?.isConnected) {
-      return;
-    }
-
-    for (const record of records) {
-      for (const node of record.addedNodes) {
-        if (inspectAddedNode(node, postId)) return;
-      }
-    }
+    syncFromDocument();
   });
 
   observer.observe(document, {
