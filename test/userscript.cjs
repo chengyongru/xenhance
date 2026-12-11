@@ -16,7 +16,7 @@ const fixture = `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
 test('merged userscript on an X-shaped page', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const mode of ['default', 'hide', 'play']) await t.test(mode, async () => {
+  for (const mode of ['default', 'hide', 'play', 'notices-off']) await t.test(mode, async () => {
     const keepVideo = mode !== 'hide';
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
@@ -26,9 +26,12 @@ test('merged userscript on an X-shaped page', async t => {
       await page.route('https://x.com/**', route => route.fulfill({contentType: 'text/html', body: fixture}));
       await page.goto('https://x.com/test/status/123/analytics');
       await page.evaluate(mode => {
-        window.GM_getValue = (_, fallback) => mode === 'default' ? fallback : mode;
-        window.GM_setValue = () => {};
-        window.GM_registerMenuCommand = name => { window.menuLabel = name; };
+        window.commands = new Map();
+        const prefs = mode === 'notices-off' ? {showRedirectNotice: false} : mode === 'default' ? {} : {mode};
+        window.GM_getValue = (key, fallback) => prefs[key] ?? fallback;
+        window.GM_setValue = (key, value) => { window.saved = [key, value]; };
+        window.GM_registerMenuCommand = (name, run) => { window.commands.set(name, run); return name; };
+        window.GM_unregisterMenuCommand = name => window.commands.delete(name);
       }, mode);
       await page.addScriptTag({path: path.join(__dirname, '../x-detailed-analytics-link.user.js')});
       assert.deepEqual(errors, []);
@@ -41,7 +44,27 @@ test('merged userscript on an X-shaped page', async t => {
         assert.equal(await page.locator('#card video').evaluate(v => v.controls), true);
         assert.equal(await page.locator('#card a').isVisible(), false);
       }
-      assert.match(await page.evaluate(() => window.menuLabel), keepVideo ? /隐藏/ : /保留/);
+      assert.match(await page.evaluate(() => [...window.commands.keys()][0]), keepVideo ? /隐藏/ : /保留/);
+      const notice = page.getByText('已拦截广告跳转', {exact: true});
+      assert.equal(await notice.count(), keepVideo && mode !== 'notices-off' ? 1 : 0);
+      if (mode === 'notices-off') {
+        await page.evaluate(() => window.commands.get('开启视频拦截提示')());
+        await notice.waitFor({state: 'visible'});
+      }
+      if (keepVideo) {
+        assert.equal(await notice.evaluate(n => {
+          const b = n.getBoundingClientRect();
+          return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.tagName;
+        }), 'VIDEO');
+        await page.evaluate(() => window.commands.get('关闭视频拦截提示')());
+        await notice.waitFor({state: 'hidden'});
+        assert.deepEqual(await page.evaluate(() => window.saved), ['showRedirectNotice', false]);
+        assert.equal(await page.locator('#card a').isVisible(), false);
+        await page.evaluate(() => window.commands.get('开启视频拦截提示')());
+        await notice.waitFor({state: 'visible'});
+        await page.locator('#card a').evaluate(a => a.remove());
+        await notice.waitFor({state: 'detached'});
+      }
       await page.evaluate(() => {
         history.pushState(null, '', '/home');
         document.querySelector('#ad a').textContent = 'ordinary link';
