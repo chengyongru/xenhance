@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.2
+// @version      3.2.3
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -173,7 +173,8 @@
 
   const POST = 'article, [data-testid="tweet"]';
   const INTERNAL = /(^|\.)(x\.com|twitter\.com)$/i;
-  const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me)$/i;
+  const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me|hotvideo\.online)$/i;
+  const SOURCE_CAPTION = /^(?:来自|來自|自|from)\s+([a-z0-9.-]+)$/i;
   const AD_LABEL = /^(?:(?:来自|來自)\s*[^\s/]+\.[^\s/]+\s*的\s*[广廣]告|(?:ad|advertisement)\s+(?:from|by)\s+[^\s/]+\.[^\s/]+)$/i;
   const hideCards = GM_getValue('mode', 'play') === 'hide';
   let showRedirectNotice = GM_getValue('showRedirectNotice', true);
@@ -267,6 +268,15 @@
       && [...link.querySelectorAll('div, span')].some(el => AD_LABEL.test(text(el)));
   }
 
+  function isRedirectPoster(label) {
+    const host = SOURCE_CAPTION.exec(label.textContent.trim())?.[1];
+    if (!host || !POSTER_AD_HOST.test(host) || label.closest('[data-testid="tweetText"]')) return false;
+    // X wraps the picture and its source caption in two sibling links to the same t.co URL.
+    const card = label.parentElement;
+    return !card.querySelector('video') && [...card.children].some(el =>
+      el !== label && el.matches('a[href]') && el.href === label.href && el.querySelector('img'));
+  }
+
   function filterPost(post) {
     if (!post.isConnected) return;
     // X marks the header disclosure link independently of its localized “Ad” text.
@@ -275,7 +285,7 @@
       return;
     }
     const postLinks = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post && /^https?:$/.test(a.protocol));
-    if (postLinks.some(hasAdCaption)) {
+    if (postLinks.some(a => hasAdCaption(a) || isRedirectPoster(a))) {
       hidePost(post);
       return;
     }
