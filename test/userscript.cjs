@@ -4,12 +4,20 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const path = require('node:path');
 
+const iherb = 'https://www.iherb.com/?utm_source=X&utm_medium=paid_social&utm_campaign=hk_x_1212&rcode=mkt1556&pcode=D12BUY';
+const paidPoster = `<div><a href="${iherb}"><img alt="12.12 Mega Sale"></a><a href="${iherb}">自 iherb.com</a></div>`;
 const fixture = `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
 .media{position:relative;width:320px;height:180px}.media>*{position:absolute;inset:0;width:100%;height:100%}
 .row{display:flex;width:500px}.row a{display:block;width:120px}</style>
 <div role="dialog"><div class="row"><a href="/quick_promote_web">Boost post</a></div></div>
 <article id="ad"><a href="https://example.org">来自 example.org 的广告</a></article>
 <article id="card"><div class="media"><video></video><a href="https://example.org/ad"></a></div></article>
+<article id="iherb">${paidPoster}</article>
+<article id="paid-cta"><a href="https://shop.example/?utm_medium=paid"><img alt="Sale"><span>立即选购</span></a></article>
+<article id="organic-cta"><a href="https://shop.example/?utm_medium=organic_social&utm_campaign=paid_social"><img alt="Sale">立即选购</a></article>
+<article id="body-link"><div data-testid="tweetText">${paidPoster}</div></article>
+<article id="text-only"><a href="${iherb}">商品链接</a></article>
+<article id="paid-video"><div><video controls></video><a href="${iherb}"><img alt="预览"></a></div></article>
 <article id="promoted"><div><a id="post42-promoted" href="/brand">广告</a><button aria-haspopup="menu">更多</button></div><video></video></article>
 <article id="normal"><div data-testid="tweetText"><a href="https://example.org">来自 example.org 的广告</a><a href="/brand">广告</a></div><div class="media"><video></video><a href="/brand/status/456/video/1"></a></div></article>`;
 
@@ -40,6 +48,11 @@ test('merged userscript on an X-shaped page', async t => {
       assert.equal(await page.getByText('查看详细分析').getAttribute('href'), 'https://x.com/i/account_analytics/content/123');
       assert.equal(await page.locator('#card').isVisible(), keepVideo);
       assert.equal(await page.locator('#promoted').isVisible(), false);
+      for (const id of ['iherb', 'paid-cta']) assert.equal(await page.locator(`#${id}`).isVisible(), false, id);
+      for (const id of ['organic-cta', 'body-link', 'text-only', 'paid-video']) assert.equal(await page.locator(`#${id}`).isVisible(), true, id);
+      // X reuses post nodes. A normal link to the same shop must make the post visible again.
+      await page.locator('#iherb a').evaluateAll(links => links.forEach(a => { a.search = '?utm_medium=social'; }));
+      await page.locator('#iherb').waitFor({state: 'visible'});
       if (keepVideo) {
         assert.equal(await page.locator('#card video').evaluate(v => v.controls), true);
         assert.equal(await page.locator('#card a').isVisible(), false);
@@ -87,18 +100,47 @@ test('ads are hidden at first paint and when inserted during a frame', async t =
   page.on('pageerror', err => errors.push(err.message));
   const ad = '<article id="sumus"><div>Sumus</div><a href="https://sumus.im/"><div>Headline</div><div>来自 <span>sumus.ai</span> 的广告</div><span>了解更多</span></a></article>';
   await page.addInitScript({content: `window.GM_getValue = (_, d) => d; window.GM_registerMenuCommand = () => {};\n${script}`});
-  await page.route('https://x.com/**', r => r.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><html lang="zh"><body>' + ad + '<article id="normal">正文提到来自 sumus.ai 的广告</article><script>window.first = new Promise(resolve => requestAnimationFrame(() => resolve([sumus.offsetHeight, normal.offsetHeight > 0])));</script>'}));
+  await page.route('https://x.com/**', r => r.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><html lang="zh"><body>' + ad + `<article id="paid">${paidPoster}</article>` + '<article id="normal">正文提到来自 sumus.ai 的广告</article><script>window.first = new Promise(resolve => requestAnimationFrame(() => resolve([sumus.offsetHeight, paid.offsetHeight, normal.offsetHeight > 0])));</script>'}));
   await page.goto('https://x.com/home');
   const first = await page.evaluate(() => window.first);
   const dynamic = await page.evaluate(ad => new Promise(resolve => {
     requestAnimationFrame(() => document.body.insertAdjacentHTML('beforeend', ad.replace('id="sumus"', 'id="inserted"')
       + '<article id="badge"><a id="post1-promoted" href="/brand">广告</a></article>'
       + '<article id="business"><a href="/XBusiness">Business</a><a href="https://x.com/i/ads"><span>Learn More</span><span>来自 x.com 的广告</span></a></article>'
-      + '<article id="organic"><a href="/XBusiness">Business</a><div data-testid="tweetText"><a href="https://x.com/i/ads">来自 x.com 的广告</a></div></article>'));
-    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic'].map(id => document.getElementById(id).offsetHeight > 0)));
+      + '<article id="organic"><a href="/XBusiness">Business</a><div data-testid="tweetText"><a href="https://x.com/i/ads">来自 x.com 的广告</a></div></article>'
+      + ['hotvideo.online', 'twixa.ink', 'ordinary.example'].map((host, i) => `<article id="poster${i}"><div><a href="https://t.co/card"><img alt="Preview"></a><a href="https://t.co/card">自 ${host}</a></div></article>`).join('')
+      + '<article id="native"><div><video controls></video><a href="https://t.co/card">自 hotvideo.online</a></div></article>'));
+    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic', 'poster0', 'poster1', 'poster2', 'native'].map(id => document.getElementById(id).offsetHeight > 0)));
   }), ad);
   assert.deepEqual(errors, []);
-  assert.deepEqual(first, [0, true]);
-  assert.deepEqual(dynamic, [false, false, false, true]);
+  assert.deepEqual(first, [0, 0, true]);
+  assert.deepEqual(dynamic, [false, false, false, true, false, false, true, true]);
   assert.match(script, /@run-at\s+document-start/);
+});
+
+test('only one detailed analytics control survives duplicate scripts and dialog updates', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('https://x.com/**', r => r.fulfill({contentType: 'text/html', body: fixture.split('<article')[0]}));
+  await page.goto('https://x.com/test/status/123/analytics');
+  await page.evaluate(() => { window.GM_getValue = (_, d) => d; window.GM_registerMenuCommand = () => {}; });
+  const install = () => page.addScriptTag({path: path.join(__dirname, '../x-detailed-analytics-link.user.js')});
+  await install();
+  await install();
+  const dest = '/i/account_analytics/content/123';
+  const links = page.locator(`[role=dialog] a[href$="${dest}"]`);
+  assert.equal(await links.count(), 1);
+  // Older scripts can mount after this one, and X may later supply its own link.
+  await links.evaluate(a => a.after(a.cloneNode(true)));
+  assert.equal(await links.count(), 1);
+  await page.locator('.row').evaluate((row, href) => row.insertAdjacentHTML('beforeend', `<a id="native" href="${href}">Analytics</a>`), dest);
+  assert.equal(await links.count(), 1);
+  assert.equal(await links.getAttribute('id'), 'native');
+  assert.equal(await page.getByText('Boost post').count(), 1);
+  await page.evaluate(() => {
+    history.pushState(null, '', '/test/status/456/analytics');
+    document.querySelector('#native').remove();
+  });
+  assert.equal(await page.locator('[role=dialog] a[href$="/content/456"]').count(), 1);
 });

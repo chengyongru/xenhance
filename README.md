@@ -5,7 +5,7 @@ English · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 ## Features
 
 - **Detailed analytics:** Open a post’s analytics dialog and select **View detailed analytics** next to **Boost post**.
-- **Ad filtering:** Hide posts marked **Ad** in the header or labeled “Ad from …” below the media.
+- **Ad filtering:** Hide posts labeled **Ad** or “Ad from …”, and image cards whose links are tagged as paid promotions.
 - **Videos with ad links:** Keep the video and play it inline without opening the ad link by default. A small **Ad redirect blocked** label appears on the video. Use the userscript menu to turn off the label or hide the entire post.
 
 ## Installation
