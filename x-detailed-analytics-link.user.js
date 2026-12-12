@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.5
+// @version      3.2.6
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -173,7 +173,7 @@
 
   const POST = 'article, [data-testid="tweet"]';
   const INTERNAL = /(^|\.)(x\.com|twitter\.com)$/i;
-  const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me|hotvideo\.online)$/i;
+  const POSTER_AD_HOST = /(^|\.)(twixa\.ink|fl1\.me|hotvideo\.online|cards\.miyacat\.icu)$/i;
   const SOURCE_CAPTION = /^(?:来自|來自|自|from)\s+([a-z0-9.-]+)$/i;
   const AD_LABEL = /^(?:(?:来自|來自)\s*[^\s/]+\.[^\s/]+\s*的\s*[广廣]告|(?:ad|advertisement)\s+(?:from|by)\s+[^\s/]+\.[^\s/]+)$/i;
   const hideCards = GM_getValue('mode', 'play') === 'hide';
@@ -282,6 +282,14 @@
     return card !== post && card.querySelector('video')?.closest(POST) === post;
   }
 
+  function isCardActionBar(link) {
+    // X stacks the full-width media and the chevron row in one column, even before the media loads.
+    return link.matches('.flex-col > .justify-between.rounded-b-md')
+      && link.previousElementSibling?.matches('.w-full.rounded-t-md')
+      && !!link.querySelector(':scope > svg[data-icon="icon-chevron-right-md"]:last-child')
+      && !link.closest('[data-testid="tweetText"]');
+  }
+
   function isRedirectPoster(label) {
     const host = SOURCE_CAPTION.exec(label.textContent.trim())?.[1];
     if (!host || !POSTER_AD_HOST.test(host) || label.closest('[data-testid="tweetText"]')) return false;
@@ -299,7 +307,7 @@
       return;
     }
     const postLinks = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post && /^https?:$/.test(a.protocol));
-    if (postLinks.some(a => hasAdCaption(a) || isRedirectPoster(a) || isPaidMediaCard(a, post))) {
+    if (postLinks.some(a => hasAdCaption(a) || isCardActionBar(a) || isRedirectPoster(a) || isPaidMediaCard(a, post))) {
       hidePost(post);
       return;
     }
@@ -370,7 +378,7 @@
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['href', 'src', 'id'],
+    attributeFilter: ['href', 'src', 'id', 'data-icon'],
   });
   mountStyle();
   const scanPosts = () => document.querySelectorAll(POST).forEach(queuePost);
