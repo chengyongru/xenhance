@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.3
+// @version      3.2.4
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -268,6 +268,13 @@
       && [...link.querySelectorAll('div, span')].some(el => AD_LABEL.test(text(el)));
   }
 
+  function isPaidImageLink(link) {
+    if (!link.search || INTERNAL.test(link.hostname) || link.closest('[data-testid="tweetText"]')) return false;
+    const medium = new URLSearchParams(link.search).get('utm_medium');
+    return /^paid(?:[ _-]?(?:social|promotion))?$/i.test(medium ?? '')
+      && !!link.querySelector('img') && !link.parentElement.querySelector('video');
+  }
+
   function isRedirectPoster(label) {
     const host = SOURCE_CAPTION.exec(label.textContent.trim())?.[1];
     if (!host || !POSTER_AD_HOST.test(host) || label.closest('[data-testid="tweetText"]')) return false;
@@ -285,7 +292,7 @@
       return;
     }
     const postLinks = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post && /^https?:$/.test(a.protocol));
-    if (postLinks.some(a => hasAdCaption(a) || isRedirectPoster(a))) {
+    if (postLinks.some(a => hasAdCaption(a) || isRedirectPoster(a) || isPaidImageLink(a))) {
       hidePost(post);
       return;
     }
