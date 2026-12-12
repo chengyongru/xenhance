@@ -6,6 +6,11 @@ const path = require('node:path');
 
 const iherb = 'https://www.iherb.com/?utm_source=X&utm_medium=paid_social&utm_campaign=hk_x_1212&rcode=mkt1556&pcode=D12BUY';
 const paidPoster = `<div><a href="${iherb}"><img alt="12.12 Mega Sale"></a><a href="${iherb}">自 iherb.com</a></div>`;
+const hncloud = 'https://www.hncloud.com/activity/activity_2026midAutumn.html?utm_source=X&utm_medium=PPC&utm_campaign=YS&utm_term=FFQ';
+const slides = href => `<div>
+  <div data-card-slide="true"><a href="${href}"><img alt="Card 1"></a></div>
+  <div data-card-slide="true"><a href="${href}"><img alt="Card 2"></a></div>
+</div>`;
 const chevron = '<svg data-icon="icon-chevron-right-md" width="24" height="24"><path d="M9 5l7 7-7 7"/></svg>';
 const videoBar = `<div class="flex flex-col"><div class="w-full rounded-t-md"><video controls></video></div><a class="flex justify-between rounded-b-md" href="https://card.land/share/clips/example?ref=sample"><span>了解更多</span>${chevron}</a></div>`;
 const fixture = `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
@@ -15,6 +20,7 @@ const fixture = `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
 <article id="ad"><a href="https://example.org">来自 example.org 的广告</a></article>
 <article id="card"><div class="media"><video></video><div class="media"><a href="https://example.org/ad"></a></div></div></article>
 <article id="iherb">${paidPoster}</article>
+<article id="hncloud"><div class="flex flex-col">${slides(hncloud)}<a href="${hncloud}">自 hncloud.com</a></div></article>
 <article id="video-bar">${videoBar}</article>
 <article id="left-arrow">${videoBar.replace('chevron-right', 'chevron-left')}</article>
 <article id="body-bar"><div data-testid="tweetText">${videoBar}</div></article>
@@ -57,7 +63,7 @@ test('merged userscript on an X-shaped page', async t => {
       assert.equal(await page.getByText('查看详细分析').getAttribute('href'), 'https://x.com/i/account_analytics/content/123');
       assert.equal(await page.locator('#card').isVisible(), keepVideo);
       assert.equal(await page.locator('#promoted').isVisible(), false);
-      for (const id of ['iherb', 'paid-cta', 'paid-video', 'paid-preview', 'video-bar', 'poster-source']) {
+      for (const id of ['iherb', 'hncloud', 'paid-cta', 'paid-video', 'paid-preview', 'video-bar', 'poster-source']) {
         assert.equal(await page.locator(`#${id}`).isVisible(), false, id);
       }
       for (const id of ['organic-cta', 'body-link', 'text-only', 'organic-video', 'left-arrow', 'body-bar', 'source-only']) {
@@ -68,8 +74,10 @@ test('merged userscript on an X-shaped page', async t => {
       await page.locator('#poster-source a').last().evaluate(a => { a.href = 'https://t.co/different'; });
       await page.locator('#poster-source').waitFor({state: 'visible'});
       // X reuses post nodes. A normal link to the same shop must make the post visible again.
-      await page.locator('#iherb a').evaluateAll(links => links.forEach(a => { a.search = '?utm_medium=social'; }));
-      await page.locator('#iherb').waitFor({state: 'visible'});
+      for (const id of ['iherb', 'hncloud']) {
+        await page.locator(`#${id} a`).evaluateAll(links => links.forEach(a => { a.search = '?utm_medium=social&utm_campaign=PPC'; }));
+        await page.locator(`#${id}`).waitFor({state: 'visible'});
+      }
       if (keepVideo) {
         assert.equal(await page.locator('#card video').evaluate(v => v.controls), true);
         assert.equal(await page.locator('#card a').isVisible(), false);
@@ -126,7 +134,7 @@ test('ads are hidden at first paint and when inserted during a frame', async t =
   await page.route('https://x.com/**', r => r.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><html lang="zh"><body>' + ad + `<article id="paid">${paidPoster}</article>` + '<article id="normal">正文提到来自 sumus.ai 的广告</article><script>window.first = new Promise(resolve => requestAnimationFrame(() => resolve([sumus.offsetHeight, paid.offsetHeight, normal.offsetHeight > 0])));</script>'}));
   await page.goto('https://x.com/home');
   const first = await page.evaluate(() => window.first);
-  const dynamic = await page.evaluate(({ad, iherb, chevron}) => new Promise(resolve => {
+  const dynamic = await page.evaluate(({ad, iherb, chevron, carousel}) => new Promise(resolve => {
     requestAnimationFrame(() => document.body.insertAdjacentHTML('beforeend', ad.replace('id="sumus"', 'id="inserted"')
       + '<article id="badge"><a id="post1-promoted" href="/brand">广告</a></article>'
       + '<article id="business"><a href="/XBusiness">Business</a><a href="https://x.com/i/ads"><span>Learn More</span><span>来自 x.com 的广告</span></a></article>'
@@ -135,9 +143,10 @@ test('ads are hidden at first paint and when inserted during a frame', async t =
       + '<article id="native"><div><video controls></video><a href="https://t.co/card">自 hotvideo.online</a></div></article>'
       + `<article id="paidSource"><div><div><video></video></div><a href="${iherb}">自 iherb.com</a></div></article>`
       + `<article id="imageBar"><div class="flex flex-col"><a class="w-full rounded-t-md" href="https://t.co/shop"><img alt="Preview"></a><a class="flex justify-between rounded-b-md" href="https://t.co/shop"><span>Shop now</span>${chevron}</a></div></article>`
+      + `<article id="carouselBar"><div class="flex flex-col">${carousel}<a class="flex justify-between rounded-b-md" href="https://t.co/shop"><span>了解更多</span>${chevron}</a></div></article>`
       + '<article id="sourceCard"><div><a href="https://t.co/sample"><img alt="loading"></a><a href="https://t.co/sample">自 cards.miyacat.icu</a></div></article>'));
-    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic', 'poster0', 'poster1', 'poster2', 'native', 'paidSource', 'imageBar', 'sourceCard'].filter(id => document.getElementById(id).offsetHeight > 0)));
-  }), {ad, iherb, chevron});
+    requestAnimationFrame(() => resolve(['inserted', 'badge', 'business', 'organic', 'poster0', 'poster1', 'poster2', 'native', 'paidSource', 'imageBar', 'carouselBar', 'sourceCard'].filter(id => document.getElementById(id).offsetHeight > 0)));
+  }), {ad, iherb, chevron, carousel: slides('https://t.co/shop')});
   assert.deepEqual(errors, []);
   assert.deepEqual(first, [0, 0, true]);
   assert.deepEqual(dynamic, ['organic', 'poster2', 'native']);
