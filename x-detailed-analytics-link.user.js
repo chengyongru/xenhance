@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.6
+// @version      3.2.7
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -271,7 +271,7 @@
   function isPaidLink(link) {
     if (!link.search || INTERNAL.test(link.hostname) || link.closest('[data-testid="tweetText"]')) return false;
     const medium = new URLSearchParams(link.search).get('utm_medium');
-    return /^paid(?:[ _-]?(?:social|promotion))?$/i.test(medium ?? '');
+    return /^(?:ppc|paid(?:[ _-]?(?:social|promotion))?)$/i.test(medium ?? '');
   }
 
   function isPaidMediaCard(link, post) {
@@ -283,9 +283,10 @@
   }
 
   function isCardActionBar(link) {
-    // X stacks the full-width media and the chevron row in one column, even before the media loads.
-    return link.matches('.flex-col > .justify-between.rounded-b-md')
-      && link.previousElementSibling?.matches('.w-full.rounded-t-md')
+    if (!link.matches('.flex-col > .justify-between.rounded-b-md')) return false;
+    // X puts the chevron row below either a single media block or the whole carousel.
+    const media = link.previousElementSibling;
+    return (media?.matches('.w-full.rounded-t-md') || media?.querySelector('[data-card-slide]'))
       && !!link.querySelector(':scope > svg[data-icon="icon-chevron-right-md"]:last-child')
       && !link.closest('[data-testid="tweetText"]');
   }
