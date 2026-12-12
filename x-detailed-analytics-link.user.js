@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Enhance
 // @namespace    https://github.com/chengyongru/xja
-// @version      3.2.4
+// @version      3.2.5
 // @description  Hide labeled ads, play linked videos inline, and open detailed post analytics on X.
 // @description:zh-CN  隐藏标注的广告帖，原地播放外链遮罩视频，一键查看帖子详细分析。
 // @homepageURL  https://github.com/chengyongru/xenhance
@@ -268,11 +268,18 @@
       && [...link.querySelectorAll('div, span')].some(el => AD_LABEL.test(text(el)));
   }
 
-  function isPaidImageLink(link) {
+  function isPaidLink(link) {
     if (!link.search || INTERNAL.test(link.hostname) || link.closest('[data-testid="tweetText"]')) return false;
     const medium = new URLSearchParams(link.search).get('utm_medium');
-    return /^paid(?:[ _-]?(?:social|promotion))?$/i.test(medium ?? '')
-      && !!link.querySelector('img') && !link.parentElement.querySelector('video');
+    return /^paid(?:[ _-]?(?:social|promotion))?$/i.test(medium ?? '');
+  }
+
+  function isPaidMediaCard(link, post) {
+    if (!isPaidLink(link)) return false;
+    if (link.querySelector('img, video')) return true;
+    // X can render the card's source or shopping link before the video overlay mounts.
+    const card = link.parentElement;
+    return card !== post && card.querySelector('video')?.closest(POST) === post;
   }
 
   function isRedirectPoster(label) {
@@ -292,7 +299,7 @@
       return;
     }
     const postLinks = [...post.querySelectorAll('a[href]')].filter(a => a.closest(POST) === post && /^https?:$/.test(a.protocol));
-    if (postLinks.some(a => hasAdCaption(a) || isRedirectPoster(a) || isPaidImageLink(a))) {
+    if (postLinks.some(a => hasAdCaption(a) || isRedirectPoster(a) || isPaidMediaCard(a, post))) {
       hidePost(post);
       return;
     }
@@ -311,7 +318,7 @@
       for (const a of links) {
         if (media.tagName !== 'VIDEO' && !POSTER_AD_HOST.test(a.hostname)) continue;
         if (!covers(r, a.getBoundingClientRect())) continue;
-        if (hideCards) {
+        if (hideCards || isPaidLink(a)) {
           cached.set(post, {a, media, href: a.href});
           hidePost(post);
           return;
